@@ -7,7 +7,32 @@ const sqlite3 = require("sqlite3").verbose();
 const app = express();
 const PORT = 4000;
 const SECRET = "guardacostas_secret_2026";
+function verificarToken(req, res, next) {
+  const authHeader = req.headers.authorization;
 
+  if (!authHeader) {
+    return res.status(401).json({ error: "Token requerido" });
+  }
+
+  const token = authHeader.split(" ")[1];
+
+  try {
+    const decoded = jwt.verify(token, SECRET);
+    req.usuario = decoded;
+    next();
+  } catch (error) {
+    return res.status(401).json({ error: "Token inválido" });
+  }
+}
+
+function verificarRol(rolesPermitidos) {
+  return (req, res, next) => {
+    if (!req.usuario || !rolesPermitidos.includes(req.usuario.rol)) {
+      return res.status(403).json({ error: "Acceso denegado" });
+    }
+    next();
+  };
+}
 app.use(cors());
 app.use(express.json());
 
@@ -266,7 +291,56 @@ app.post("/api/sistemas-integrados", verificarToken, (req, res) => {
     }
   );
 });
+app.post("/api/importar-sicttvm", verificarToken, verificarRol(["admin", "operador"]), (req, res) => {
+  const registros = req.body;
 
+  if (!Array.isArray(registros) || registros.length === 0) {
+    return res.status(400).json({ error: "No hay datos para importar" });
+  }
+
+  const stmt = db.prepare(`
+    INSERT INTO sistemas_integrados (
+      fecha, hora, sistema_origen, tipo_evento, embarcacion,
+      matricula, bandera, lat, lng, sector, nivel_riesgo,
+      descripcion, unidad_responsable, resultado, estado_alerta
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  let errores = 0;
+
+  registros.forEach((r) => {
+    try {
+      stmt.run([
+        r.fecha || "",
+        r.hora || "",
+        r.sistema_origen || "",
+        r.tipo_evento || "",
+        r.embarcacion || "",
+        r.matricula || "",
+        r.bandera || "",
+        r.lat || null,
+        r.lng || null,
+        r.sector || "",
+        r.nivel_riesgo || "",
+        r.descripcion || "",
+        r.unidad_responsable || "",
+        r.resultado || "",
+        r.estado_alerta || "Activa",
+      ]);
+    } catch (err) {
+      errores++;
+    }
+  });
+
+  stmt.finalize();
+
+  res.json({
+    ok: true,
+    total: registros.length,
+    errores,
+    mensaje: "Importación completada",
+  });
+});
 app.listen(PORT, () => {
   console.log(`Servidor backend corriendo en http://localhost:${PORT}`);
 });

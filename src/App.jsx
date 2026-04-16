@@ -1,6 +1,26 @@
 import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import * as XLSX from "xlsx";
+
+const manejarArchivoImportado = (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+
+  reader.onload = (event) => {
+    const data = new Uint8Array(event.target.result);
+    const workbook = XLSX.read(data, { type: "array" });
+
+    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+
+    const jsonData = XLSX.utils.sheet_to_json(sheet);
+
+    setRegistrosImportados(jsonData);
+  };
+
+  reader.readAsArrayBuffer(file);
+};
 import { saveAs } from "file-saver";
 import L from "leaflet";
 import { MapContainer, TileLayer, Marker, Popup, Polyline, LayersControl } from "react-leaflet";
@@ -35,19 +55,6 @@ const limpiarFiltros = () => {
 };
 
 const exportarExcel = () => {
- const cambiarEstadoAlerta = (id, nuevoEstado) => {
-  setEstadoAlertas((prev) => ({
-    ...prev,
-    [id]: nuevoEstado,
-  }));
-};
-
-const cambiarResponsableAlerta = (id, responsable) => {
-  setResponsablesAlertas((prev) => ({
-    ...prev,
-    [id]: responsable,
-  }));
-}; 
   const data = registrosSIFiltrados.map((r) => ({
     Fecha: r.fecha,
     Hora: r.hora,
@@ -80,6 +87,92 @@ const cambiarResponsableAlerta = (id, responsable) => {
   });
 
   saveAs(blob, "reporte_guardacostas.xlsx");
+};
+
+const manejarArchivoImportado = (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  setArchivoImportado(file);
+
+  const reader = new FileReader();
+
+  reader.onload = (event) => {
+    const texto = event.target.result;
+    const lineas = texto
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    if (lineas.length < 2) {
+      alert("El archivo no tiene datos suficientes");
+      return;
+    }
+
+    const encabezados = lineas[0].split(",").map((h) => h.trim());
+
+    const datos = lineas.slice(1).map((linea) => {
+      const valores = linea.split(",").map((v) => v.trim());
+      const fila = {};
+
+      encabezados.forEach((encabezado, index) => {
+        fila[encabezado] = valores[index] || "";
+      });
+
+      return fila;
+    });
+
+    setRegistrosImportados(datos);
+  };
+
+  reader.readAsText(file);
+};
+
+const importarRegistrosBD = async () => {
+  if (!registrosImportados.length) {
+    alert("No hay datos para importar");
+    return;
+  }
+
+  try {
+    const headers = {
+      Authorization: `Bearer ${token}`,
+    };
+
+    await axios.post(
+      "http://localhost:4000/api/importar-sicttvm",
+      registrosImportados,
+      { headers }
+    );
+
+    const res = await axios.get(
+      "http://localhost:4000/api/sistemas-integrados",
+      { headers }
+    );
+
+    setRegistrosSI(res.data);
+    setArchivoImportado(null);
+    setRegistrosImportados([]);
+
+    alert("Datos importados correctamente");
+  } catch (error) {
+    console.error(error);
+    alert("Error al importar datos");
+  }
+};
+
+const cambiarEstadoAlerta = (id, nuevoEstado) => {
+  setEstadoAlertas((prev) => ({
+    ...prev,
+    [id]: nuevoEstado,
+  }));
+};
+
+const cambiarResponsableAlerta = (id, responsable) => {
+  setResponsablesAlertas((prev) => ({
+    ...prev,
+    [id]: responsable,
+  }));
 };
 
 const guardarRegistroSI = async () => {
@@ -118,6 +211,7 @@ const guardarRegistroSI = async () => {
 
     alert("Registro guardado correctamente");
   } catch (error) {
+    console.error(error);
     alert("No se pudo guardar el registro");
   }
 };
@@ -127,8 +221,10 @@ const guardarRegistroSI = async () => {
   const [unidades, setUnidades] = useState([]);
   const [buques, setBuques] = useState([]);
   const [amenazas, setAmenazas] = useState([]);
-const [registrosSI, setRegistrosSI] = useState([]);
-const [formSI, setFormSI] = useState({
+  const [archivoImportado, setArchivoImportado] = useState(null);
+  const [registrosImportados, setRegistrosImportados] = useState([]);
+  const [registrosSI, setRegistrosSI] = useState([]);
+  const [formSI, setFormSI] = useState({
   fecha: "",
   hora: "",
   sistema_origen: "",
@@ -1258,7 +1354,7 @@ const renderEstado = (estado) => {
         />
       </div>
 
- <div className="mt-5 flex flex-wrap gap-3">
+<div className="mt-5 flex flex-wrap gap-3">
   <button
     onClick={guardarRegistroSI}
     className="rounded-2xl bg-sky-600 hover:bg-sky-500 px-5 py-3 font-medium"
@@ -1273,6 +1369,23 @@ const renderEstado = (estado) => {
     Exportar a Excel
   </button>
 
+  <label className="rounded-2xl bg-amber-600 hover:bg-amber-500 px-5 py-3 font-medium cursor-pointer">
+    Importar CSV
+    <input
+      type="file"
+      accept=".csv"
+      onChange={manejarArchivoImportado}
+      className="hidden"
+    />
+  </label>
+
+  <button
+    onClick={importarRegistrosBD}
+    className="rounded-2xl bg-purple-600 hover:bg-purple-500 px-5 py-3 font-medium"
+  >
+    Cargar a base de datos
+  </button>
+
   <button
     onClick={limpiarFiltros}
     className="rounded-2xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-5 py-3 font-medium"
@@ -1280,6 +1393,39 @@ const renderEstado = (estado) => {
     Limpiar filtros
   </button>
 </div>
+{registrosImportados.length > 0 && (
+  <div className="rounded-3xl border border-slate-800 bg-slate-900/70 p-5 mt-6">
+    <h3 className="text-xl font-semibold">Vista previa de importación</h3>
+    <p className="mt-2 text-slate-400">
+      Archivo: {archivoImportado?.name}
+    </p>
+
+    <div className="overflow-x-auto mt-4">
+      <table className="w-full text-sm">
+        <thead className="text-slate-400 border-b border-slate-800">
+          <tr>
+            {Object.keys(registrosImportados[0]).map((col) => (
+              <th key={col} className="text-left py-3 pr-4">
+                {col}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {registrosImportados.slice(0, 10).map((fila, i) => (
+            <tr key={i} className="border-b border-slate-800/60">
+              {Object.values(fila).map((valor, j) => (
+                <td key={j} className="py-3 pr-4">
+                  {valor}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </div>
+)}
     </div>
 
     <div className="rounded-3xl border border-slate-800 bg-slate-900/70 p-5">
